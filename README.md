@@ -32,8 +32,6 @@ A Flutter app for creating and managing visual tree-like graphs with interactive
 # Get dependencies
 flutter pub get
 
-# Run on web
-flutter run -d chrome
 
 # Run on mobile device
 flutter run
