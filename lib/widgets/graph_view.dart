@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../controllers/graph_controller.dart';
@@ -50,17 +51,24 @@ class TreeLayoutWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final nodePositions = _calculateNodePositions(rootNode);
     
-    return Container(
-      width: 2000,
-      height: 2000,
-      child: Stack(
-        children: [
-          // Draw connections first (behind nodes)
-          ..._buildConnections(nodePositions),
-          // Draw nodes on top
-          ..._buildNodes(nodePositions),
-        ],
-      ),
+    return TweenAnimationBuilder<double>(
+      duration: const Duration(milliseconds: 500),
+      tween: Tween(begin: 0.0, end: 1.0),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Container(
+          width: 2000,
+          height: 2000,
+          child: Stack(
+            children: [
+              // Draw connections first (behind nodes)
+              ..._buildConnections(nodePositions, value),
+              // Draw nodes on top
+              ..._buildNodes(nodePositions, value),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -108,7 +116,7 @@ class TreeLayoutWidget extends StatelessWidget {
     }
   }
 
-  List<Widget> _buildConnections(Map<String, Offset> positions) {
+  List<Widget> _buildConnections(Map<String, Offset> positions, double animationValue) {
     final connections = <Widget>[];
     
     void addConnectionsForNode(GraphNode node) {
@@ -120,12 +128,20 @@ class TreeLayoutWidget extends StatelessWidget {
         if (childPos == null) continue;
         
         connections.add(
-          CustomPaint(
-            painter: ConnectionPainter(
-              from: nodePos,
-              to: childPos,
-            ),
-            size: const Size(2000, 2000),
+          AnimatedBuilder(
+            animation: AlwaysStoppedAnimation(animationValue),
+            builder: (context, _) {
+              return CustomPaint(
+                painter: AnimatedConnectionPainter(
+                  from: nodePos,
+                  to: childPos,
+                  animationValue: animationValue,
+                  isParentSelected: node.isSelected,
+                  isChildSelected: child.isSelected,
+                ),
+                size: const Size(2000, 2000),
+              );
+            },
           ),
         );
         
@@ -137,49 +153,128 @@ class TreeLayoutWidget extends StatelessWidget {
     return connections;
   }
 
-  List<Widget> _buildNodes(Map<String, Offset> positions) {
+  List<Widget> _buildNodes(Map<String, Offset> positions, double animationValue) {
     final nodes = <Widget>[];
     
-    void addNodesForSubtree(GraphNode node) {
+    void addNodesForSubtree(GraphNode node, int delay) {
       final pos = positions[node.id];
       if (pos != null) {
         nodes.add(
-          Positioned(
-            left: pos.dx - 30, // Center the 60px wide node
-            top: pos.dy - 30,  // Center the 60px tall node
-            child: NodeWidget(node: node),
+          TweenAnimationBuilder<double>(
+            duration: Duration(milliseconds: 300 + (delay * 100)),
+            tween: Tween(begin: 0.0, end: 1.0),
+            curve: Curves.elasticOut,
+            builder: (context, value, child) {
+              return Positioned(
+                left: pos.dx - 35, // Center the 70px wide node
+                top: pos.dy - 35,  // Center the 70px tall node
+                child: Transform.scale(
+                  scale: value * animationValue,
+                  child: NodeWidget(node: node),
+                ),
+              );
+            },
           ),
         );
       }
       
-      for (final child in node.children) {
-        addNodesForSubtree(child);
+      for (int i = 0; i < node.children.length; i++) {
+        addNodesForSubtree(node.children[i], delay + 1);
       }
     }
     
-    addNodesForSubtree(rootNode);
+    addNodesForSubtree(rootNode, 0);
     return nodes;
   }
 }
 
-class ConnectionPainter extends CustomPainter {
+class AnimatedConnectionPainter extends CustomPainter {
   final Offset from;
   final Offset to;
+  final double animationValue;
+  final bool isParentSelected;
+  final bool isChildSelected;
   
-  const ConnectionPainter({required this.from, required this.to});
+  const AnimatedConnectionPainter({
+    required this.from,
+    required this.to,
+    required this.animationValue,
+    required this.isParentSelected,
+    required this.isChildSelected,
+  });
   
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.grey.withOpacity(0.6)
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
+    final isHighlighted = isParentSelected || isChildSelected;
     
-    canvas.drawLine(from, to, paint);
+    // Base line properties
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    
+    // Animated appearance
+    final currentTo = Offset.lerp(from, to, animationValue) ?? to;
+    
+    if (isHighlighted) {
+      // Highlighted connection - glowing effect
+      paint
+        ..color = const Color(0xFF60A5FA).withOpacity(0.8)
+        ..strokeWidth = 4.0;
+      
+      // Draw glow effect
+      final glowPaint = Paint()
+        ..color = const Color(0xFF60A5FA).withOpacity(0.3)
+        ..strokeWidth = 8.0
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+      
+      canvas.drawLine(from, currentTo, glowPaint);
+    } else {
+      // Normal connection
+      paint
+        ..color = Colors.grey.withOpacity(0.6 * animationValue)
+        ..strokeWidth = 3.0;
+    }
+    
+    // Draw the main line
+    canvas.drawLine(from, currentTo, paint);
+    
+    // Draw arrow head if connection is highlighted
+    if (isHighlighted && animationValue > 0.5) {
+      _drawArrowHead(canvas, from, currentTo, paint);
+    }
+  }
+  
+  void _drawArrowHead(Canvas canvas, Offset start, Offset end, Paint paint) {
+    final direction = (end - start).direction;
+    const arrowLength = 10.0;
+    const arrowAngle = 0.5;
+    
+    final arrowPoint1 = Offset(
+      end.dx - arrowLength * cos(direction - arrowAngle),
+      end.dy - arrowLength * sin(direction - arrowAngle),
+    );
+    
+    final arrowPoint2 = Offset(
+      end.dx - arrowLength * cos(direction + arrowAngle),
+      end.dy - arrowLength * sin(direction + arrowAngle),
+    );
+    
+    final path = Path()
+      ..moveTo(end.dx, end.dy)
+      ..lineTo(arrowPoint1.dx, arrowPoint1.dy)
+      ..moveTo(end.dx, end.dy)
+      ..lineTo(arrowPoint2.dx, arrowPoint2.dy);
+    
+    canvas.drawPath(path, paint);
   }
   
   @override
-  bool shouldRepaint(ConnectionPainter oldDelegate) {
-    return from != oldDelegate.from || to != oldDelegate.to;
+  bool shouldRepaint(AnimatedConnectionPainter oldDelegate) {
+    return from != oldDelegate.from || 
+           to != oldDelegate.to ||
+           animationValue != oldDelegate.animationValue ||
+           isParentSelected != oldDelegate.isParentSelected ||
+           isChildSelected != oldDelegate.isChildSelected;
   }
 }
